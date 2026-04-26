@@ -79,3 +79,17 @@ After infra is up, run migrations: `pnpm db:migrate`, then `pnpm dev`.
 - Swap local Postgres/Redis with RDS + ElastiCache.
 - Add CloudWatch log export from structured pino logs.
 - Place API behind ALB/API Gateway and restrict admin routes.
+
+## Publish to GitHub
+
+1. [Install the GitHub CLI](https://cli.github.com/) (`gh`) if needed, or use the [web UI](https://github.com/new) to create an empty repository (no README).
+2. Log in: `gh auth login`
+3. From the repo root, create the remote and push the existing `main` branch:
+
+   ```bash
+   gh repo create first-whale --public --source=. --remote=origin --push
+   ```
+
+   If the name `first-whale` is taken, pick another (for example `firstwhale` or `first-whale-app`).
+
+   **Without `gh`:** add the empty repo as `origin` and `git push -u origin main`.
