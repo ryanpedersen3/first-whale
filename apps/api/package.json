@@ -1,0 +1,35 @@
+{
+  "name": "@first-whale/api",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "pnpm -w run build:packages && tsx watch src/index.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "echo 'no-op'",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@first-whale/db": "workspace:*",
+    "@first-whale/polymarket": "workspace:*",
+    "@first-whale/shared": "workspace:*",
+    "@prisma/client": "^5.20.0",
+    "bullmq": "^5.10.4",
+    "cors": "^2.8.5",
+    "dotenv": "^16.6.1",
+    "express": "^4.21.1",
+    "express-async-errors": "^3.1.1",
+    "ioredis": "^5.4.1",
+    "pino": "^9.4.0",
+    "pino-http": "^10.3.0"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.7.4",
+    "tsx": "^4.19.1",
+    "vitest": "^2.1.3"
+  }
+}

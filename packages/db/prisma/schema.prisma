@@ -1,0 +1,98 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum WhaleAlertType {
+  FIRST_TRADE_OVER_10K
+}
+
+enum WhaleAlertStatus {
+  ACTIVE
+  INVALIDATED
+}
+
+model Wallet {
+  id               String   @id @default(cuid())
+  address          String   @unique
+  firstSeenAt      DateTime
+  firstTradeId     String?
+  totalTradesSeen  Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  firstTrade Trade?  @relation("WalletFirstTrade", fields: [firstTradeId], references: [id])
+  trades     Trade[] @relation("WalletTrades")
+  alerts     WhaleAlert[]
+}
+
+model Trade {
+  id              String   @id @default(cuid())
+  walletAddress   String
+  conditionId     String
+  marketSlug      String?
+  marketTitle     String?
+  side            String
+  outcome         String?
+  price           Decimal  @db.Decimal(30, 10)
+  size            Decimal  @db.Decimal(30, 10)
+  notional        Decimal  @db.Decimal(30, 10)
+  timestamp       DateTime
+  transactionHash String?
+  dedupeKey       String   @unique
+  rawJson         Json
+  createdAt       DateTime @default(now())
+
+  wallet Wallet @relation("WalletTrades", fields: [walletAddress], references: [address])
+  firstForWallet Wallet[] @relation("WalletFirstTrade")
+  alerts WhaleAlert[]
+
+  @@index([walletAddress, timestamp])
+  @@index([timestamp])
+}
+
+model WhaleAlert {
+  id            String           @id @default(cuid())
+  walletAddress String
+  tradeId       String
+  notional      Decimal          @db.Decimal(30, 10)
+  alertType     WhaleAlertType   @default(FIRST_TRADE_OVER_10K)
+  status        WhaleAlertStatus @default(ACTIVE)
+  detectedAt    DateTime
+  createdAt     DateTime         @default(now())
+
+  wallet Wallet @relation(fields: [walletAddress], references: [address])
+  trade  Trade  @relation(fields: [tradeId], references: [id])
+
+  @@index([detectedAt])
+}
+
+model IngestionRun {
+  id            String   @id @default(cuid())
+  startedAt     DateTime
+  finishedAt    DateTime?
+  status        String
+  tradesFetched Int      @default(0)
+  alertsCreated Int      @default(0)
+  errorMessage  String?
+}
+
+model BackfillState {
+  id                 String   @id
+  status             String
+  nextOffset         Int      @default(0)
+  pageSize           Int      @default(100)
+  maxPagesPerRun     Int      @default(10)
+  oldestTradeSeenAt  DateTime?
+  latestTradeSeenAt  DateTime?
+  lastError          String?
+  retryCount         Int      @default(0)
+  lastRunStartedAt   DateTime?
+  lastRunFinishedAt  DateTime?
+  completedAt        DateTime?
+  updatedAt          DateTime @updatedAt
+}
