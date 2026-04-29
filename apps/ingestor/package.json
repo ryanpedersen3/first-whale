@@ -1,0 +1,28 @@
+{
+  "name": "@first-whale/ingestor",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "backfill:markets": "tsx src/ingestLargeBets.ts --mode=backfill:markets",
+    "backfill:large-bets": "tsx src/ingestLargeBets.ts --mode=backfill:large-bets",
+    "backfill": "pnpm backfill:markets && pnpm backfill:large-bets",
+    "update-pnl": "tsx src/updatePnl.ts",
+    "sync-market-status": "tsx src/syncMarketStatus.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "^5.20.0",
+    "dotenv": "^16.6.1",
+    "pino": "^9.4.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.4",
+    "tsx": "^4.19.1",
+    "typescript": "^5.6.3"
+  }
+}

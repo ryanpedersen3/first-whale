@@ -96,3 +96,73 @@ model BackfillState {
   completedAt        DateTime?
   updatedAt          DateTime @updatedAt
 }
+
+model WalletProfile {
+  id            String   @id @default(cuid())
+  walletAddress String   @unique @map("wallet_address")
+  firstTradeAt  DateTime @map("first_trade_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  largeBets LargeBet[]
+
+  @@map("wallets")
+}
+
+model Market {
+  id             String   @id @default(cuid())
+  conditionId    String   @unique @map("condition_id")
+  marketSlug     String?  @map("market_slug")
+  title          String
+  outcomes       Json
+  resolved       Boolean  @default(false)
+  winningOutcome String?  @map("winning_outcome")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  largeBets LargeBet[]
+
+  @@map("markets")
+}
+
+model LargeBet {
+  id            String    @id @default(cuid())
+  walletAddress String    @map("wallet_address")
+  conditionId   String    @map("condition_id")
+  marketTitle   String    @map("market_title")
+  sideOutcome   String    @map("side_outcome")
+  tradePrice    Decimal   @map("trade_price") @db.Decimal(30, 10)
+  tradeSize     Decimal   @map("trade_size") @db.Decimal(30, 10)
+  notional      Decimal   @db.Decimal(30, 10)
+  tradeTimestamp DateTime @map("trade_timestamp")
+  isFirstBet    Boolean?  @map("is_first_bet")
+  pnl           Decimal?  @db.Decimal(30, 10)
+  percentReturn Decimal?  @map("percent_return") @db.Decimal(30, 10)
+  rawTrade      Json      @map("raw_trade")
+  sourceTradeId String?   @map("source_trade_id")
+  transactionHash String? @map("transaction_hash")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  wallet WalletProfile @relation(fields: [walletAddress], references: [walletAddress], onDelete: Cascade)
+  market Market        @relation(fields: [conditionId], references: [conditionId], onDelete: Cascade)
+
+  @@unique([walletAddress, conditionId, tradeTimestamp, transactionHash])
+  @@index([tradeTimestamp])
+  @@index([walletAddress, tradeTimestamp])
+  @@map("large_bets")
+}
+
+model MarketBackfillStatus {
+  conditionId String   @id @map("condition_id")
+  marketTitle String   @map("market_title")
+  marketSlug  String?  @map("market_slug")
+  closed      Boolean
+  volume      Decimal? @db.Decimal(30, 10)
+  lastOffset  Int      @default(0) @map("last_offset")
+  status      String
+  errorMessage String? @map("error_message")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("market_backfill_status")
+}

@@ -97,3 +97,38 @@ export function countDetectionsOnUtcDay<T extends { detectedAt: string }>(
 export function shouldCreateWhaleAlert(notional: string, threshold: number): boolean {
   return new Decimal(notional).gte(threshold);
 }
+
+/** Coerce JSON/API values to finite numbers for PnL math. */
+export function parseNumberLoose(value: unknown): number | null {
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+/**
+ * Per-trade realized PnL when the market is resolved and `winningOutcome` matches Gamma/Polymarket labels.
+ * BUY win: size − notional; BUY lose: −notional. SELL win: −(size − notional); SELL lose: +notional.
+ */
+export function computeResolvedTradePnl(
+  trade: {
+    side?: string;
+    outcome?: string;
+    notional: unknown;
+    size: unknown;
+  },
+  winningOutcome: string | undefined
+): number | null {
+  if (!winningOutcome) return null;
+  const side = typeof trade.side === "string" ? trade.side.toUpperCase() : "";
+  const tradeOutcome = typeof trade.outcome === "string" ? trade.outcome : null;
+  const notional = parseNumberLoose(trade.notional);
+  const size = parseNumberLoose(trade.size);
+  if (!tradeOutcome || notional == null || size == null) return null;
+  const winSelectedOutcome = tradeOutcome.toLowerCase() === winningOutcome.toLowerCase();
+  if (side === "BUY") {
+    return winSelectedOutcome ? size - notional : -notional;
+  }
+  if (side === "SELL") {
+    return winSelectedOutcome ? -(size - notional) : notional;
+  }
+  return null;
+}

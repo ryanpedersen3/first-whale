@@ -1,7 +1,18 @@
 import type { GetServerSideProps } from "next";
 import Link from "next/link";
+import type { MouseEvent } from "react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000";
+
+function openDatePicker(event: MouseEvent<HTMLInputElement>) {
+  const input = event.currentTarget as HTMLInputElement & { showPicker?: () => void };
+  if (!input.showPicker) return;
+  try {
+    input.showPicker();
+  } catch {
+    // Browser blocks picker when gesture requirements are not met.
+  }
+}
 
 async function getWallet(address: string) {
   const res = await fetch(`${API_BASE}/api/wallets/${address}`, { cache: "no-store" });
@@ -77,7 +88,8 @@ export default function WalletPage({ wallet, from, to, totalTrades }: WalletPage
               name="from"
               type="date"
               defaultValue={from ?? ""}
-              className="rounded-md border border-slate-600 bg-slate-950/80 px-2 py-2 text-sm text-slate-100"
+              className="date-input rounded-md border border-slate-600 bg-slate-950/80 px-2 py-2 text-sm text-slate-100"
+              onClick={openDatePicker}
             />
           </label>
           <label className="flex min-w-[10rem] flex-1 flex-col gap-1 text-xs text-slate-400">
@@ -86,7 +98,8 @@ export default function WalletPage({ wallet, from, to, totalTrades }: WalletPage
               name="to"
               type="date"
               defaultValue={to ?? ""}
-              className="rounded-md border border-slate-600 bg-slate-950/80 px-2 py-2 text-sm text-slate-100"
+              className="date-input rounded-md border border-slate-600 bg-slate-950/80 px-2 py-2 text-sm text-slate-100"
+              onClick={openDatePicker}
             />
           </label>
           <div className="flex flex-wrap gap-2">
@@ -123,14 +136,53 @@ export default function WalletPage({ wallet, from, to, totalTrades }: WalletPage
         <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-300">
           {hasRange ? "Trades in range" : "All known trades"}
         </h2>
-        {hasRange && wallet.trades.length === 0 ? (
+        {wallet.trades.length === 0 ? (
           <p className="mt-3 text-sm text-slate-400">No trades in this range.</p>
-        ) : null}
-        {!(hasRange && wallet.trades.length === 0) ? (
-          <pre className="mt-3 max-h-[420px] overflow-auto rounded-lg bg-slate-950/80 p-3 text-xs text-slate-200">
-            {JSON.stringify(wallet.trades, null, 2)}
-          </pre>
-        ) : null}
+        ) : (
+          <div className="mt-3 max-h-[460px] overflow-auto rounded-lg border border-slate-800/80 bg-slate-950/80">
+            <table className="w-full text-left text-xs text-slate-200 md:text-sm">
+              <thead className="sticky top-0 bg-slate-900/95">
+                <tr className="text-[11px] uppercase tracking-wide text-slate-400">
+                  <th className="px-3 py-2">Timestamp (UTC)</th>
+                  <th className="px-3 py-2">Market</th>
+                  <th className="px-3 py-2">Side/Outcome</th>
+                  <th className="px-3 py-2">Size</th>
+                  <th className="px-3 py-2">Price</th>
+                  <th className="px-3 py-2">Notional</th>
+                  <th className="px-3 py-2">Tx</th>
+                </tr>
+              </thead>
+              <tbody>
+                {wallet.trades.map((trade: Record<string, any>) => (
+                  <tr key={trade.id} className="border-t border-slate-800/80 align-top">
+                    <td className="px-3 py-2">{String(trade.timestamp ?? "N/A")}</td>
+                    <td className="px-3 py-2">{trade.marketTitle ?? trade.marketSlug ?? "Unknown market"}</td>
+                    <td className="px-3 py-2">
+                      {trade.side ?? "N/A"} / {trade.outcome ?? "N/A"}
+                    </td>
+                    <td className="px-3 py-2">{String(trade.size ?? "N/A")}</td>
+                    <td className="px-3 py-2">{String(trade.price ?? "N/A")}</td>
+                    <td className="px-3 py-2 font-medium text-cyan-200">${String(trade.notional ?? "N/A")}</td>
+                    <td className="px-3 py-2">
+                      {trade.transactionHash ? (
+                        <a
+                          href={`https://polygonscan.com/tx/${trade.transactionHash}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-cyan-300 hover:text-cyan-200"
+                        >
+                          View
+                        </a>
+                      ) : (
+                        "N/A"
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </main>
   );

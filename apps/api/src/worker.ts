@@ -9,6 +9,7 @@ import { MarketEnrichmentService } from "./market-enrichment";
 import { logger } from "./logger";
 
 const BACKFILL_STATE_ID = "polymarket-trades-v1";
+const TRADE_PROCESS_CONCURRENCY = 20;
 
 export type Ingestion = {
   queue: Queue;
@@ -22,6 +23,27 @@ const enrichment = new MarketEnrichmentService(polymarketProvider, prisma);
 
 let ingestionSingleton: Ingestion | null = null;
 
+async function processTradesWithConcurrency(
+  trades: NormalizedTrade[]
+): Promise<{ processedCount: number; alertsCreated: number }> {
+  let processedCount = 0;
+  let alertsCreated = 0;
+
+  for (let i = 0; i < trades.length; i += TRADE_PROCESS_CONCURRENCY) {
+    const batch = trades.slice(i, i + TRADE_PROCESS_CONCURRENCY);
+    const results = await Promise.all(
+      batch.map(async (trade) => {
+        const enriched = await enrichment.enrichTrade(trade);
+        return detector.processTrade(enriched);
+      })
+    );
+    processedCount += batch.length;
+    alertsCreated += results.filter((result) => result.alertCreated).length;
+  }
+
+  return { processedCount, alertsCreated };
+}
+
 async function getOrCreateBackfillState() {
   return prisma.backfillState.upsert({
     where: { id: BACKFILL_STATE_ID },
@@ -30,8 +52,8 @@ async function getOrCreateBackfillState() {
       id: BACKFILL_STATE_ID,
       status: "IDLE",
       nextOffset: 0,
-      pageSize: 100,
-      maxPagesPerRun: 10
+      pageSize: 250,
+      maxPagesPerRun: 25
     }
   });
 }
@@ -257,12 +279,6 @@ export async function startIngestion(): Promise<Ingestion | null> {
   const worker = new Worker(
     "trade-ingestion",
     async (job) => {
-      const run = await prisma.ingestionRun.create({
-        data: {
-          startedAt: new Date(),
-          status: job.name === "backfill-trades" ? "RUNNING_BACKFILL" : "RUNNING"
-        }
-      });
       let alertsCreated = 0;
       try {
         let tradesFetched = 0;
@@ -270,29 +286,11 @@ export async function startIngestion(): Promise<Ingestion | null> {
         if (job.name === "backfill-trades") {
           const state = await getOrCreateBackfillState();
           if (state.completedAt) {
-            await prisma.ingestionRun.update({
-              where: { id: run.id },
-              data: {
-                finishedAt: new Date(),
-                status: "SUCCESS",
-                tradesFetched: 0,
-                alertsCreated: 0
-              }
-            });
             return { tradesFetched: 0, alertsCreated: 0 };
           }
 
           const lockAcquired = await tryAcquireBackfillLock();
           if (!lockAcquired) {
-            await prisma.ingestionRun.update({
-              where: { id: run.id },
-              data: {
-                finishedAt: new Date(),
-                status: "SUCCESS",
-                tradesFetched: 0,
-                alertsCreated: 0
-              }
-            });
             return { tradesFetched: 0, alertsCreated: 0 };
           }
 
@@ -330,28 +328,25 @@ export async function startIngestion(): Promise<Ingestion | null> {
 
             const assetIds = Array.from(new Set(events.flatMap((event) => [event.makerAssetId, event.takerAssetId])));
             const marketByAsset = await fetchMarketDataByAssetIds(assetIds);
+            const candidateTrades: NormalizedTrade[] = [];
 
             for (const event of events) {
               const normalizedTrades = buildNormalizedTradesFromOrderFill(event, marketByAsset);
-              for (const trade of normalizedTrades) {
-                const enriched = await enrichment.enrichTrade(trade);
-                const result = await detector.processTrade(enriched);
-                tradesFetched += 1;
-                if (result.alertCreated) alertsCreated += 1;
-                oldestSeen = !oldestSeen || trade.timestamp < oldestSeen ? trade.timestamp : oldestSeen;
-                newestSeen = !newestSeen || trade.timestamp > newestSeen ? trade.timestamp : newestSeen;
-              }
+              candidateTrades.push(...normalizedTrades.filter((trade) => detector.shouldProcessTrade(trade)));
+            }
+
+            if (candidateTrades.length > 0) {
+              const pageOldest = candidateTrades.reduce((min, trade) => (trade.timestamp < min ? trade.timestamp : min), candidateTrades[0].timestamp);
+              const pageNewest = candidateTrades.reduce((max, trade) => (trade.timestamp > max ? trade.timestamp : max), candidateTrades[0].timestamp);
+              oldestSeen = !oldestSeen || pageOldest < oldestSeen ? pageOldest : oldestSeen;
+              newestSeen = !newestSeen || pageNewest > newestSeen ? pageNewest : newestSeen;
+
+              const pageResult = await processTradesWithConcurrency(candidateTrades);
+              tradesFetched += pageResult.processedCount;
+              alertsCreated += pageResult.alertsCreated;
             }
 
             offset += pageSize;
-            await prisma.backfillState.update({
-              where: { id: BACKFILL_STATE_ID },
-              data: {
-                nextOffset: offset,
-                oldestTradeSeenAt: oldestSeen ?? undefined,
-                latestTradeSeenAt: newestSeen ?? undefined
-              }
-            });
             if (events.length < pageSize) {
               completed = true;
               break;
@@ -378,36 +373,30 @@ export async function startIngestion(): Promise<Ingestion | null> {
               nextCursor?: string;
             } = await polymarketProvider.fetchRecentTrades({ limit: 100, cursor });
             const { trades, nextCursor } = response;
-            tradesFetched += trades.length;
-            for (const trade of trades) {
-              const enriched = await enrichment.enrichTrade(trade);
-              const result = await detector.processTrade(enriched);
-              if (result.alertCreated) alertsCreated += 1;
+            const candidateTrades = trades.filter((trade) => detector.shouldProcessTrade(trade));
+            if (candidateTrades.length > 0) {
+              const pageResult = await processTradesWithConcurrency(candidateTrades);
+              tradesFetched += pageResult.processedCount;
+              alertsCreated += pageResult.alertsCreated;
             }
             if (!nextCursor || trades.length === 0) break;
             cursor = nextCursor;
           }
         }
-        await prisma.ingestionRun.update({
-          where: { id: run.id },
-          data: {
-            finishedAt: new Date(),
-            status: "SUCCESS",
-            tradesFetched,
-            alertsCreated
-          }
-        });
         logger.info({ tradesFetched, alertsCreated, job: job.name }, "ingestion run completed");
         return { tradesFetched, alertsCreated };
       } catch (error) {
-        await prisma.ingestionRun.update({
-          where: { id: run.id },
-          data: {
-            finishedAt: new Date(),
-            status: "FAILED",
-            errorMessage: error instanceof Error ? error.message : "Unknown error"
-          }
-        });
+        if (job.name === "backfill-trades") {
+          await prisma.backfillState.update({
+            where: { id: BACKFILL_STATE_ID },
+            data: {
+              status: "RETRY_PENDING",
+              retryCount: { increment: 1 },
+              lastError: error instanceof Error ? error.message : "Unknown backfill error",
+              lastRunFinishedAt: new Date()
+            }
+          });
+        }
         logger.error({ err: error }, "ingestion run failed");
         throw error;
       }
