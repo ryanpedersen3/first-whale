@@ -3,7 +3,11 @@ import pino from "pino";
 import { Prisma } from "@prisma/client";
 import { resolve } from "path";
 import { envSchema, type AppEnv, type PolymarketTrade } from "./types";
-import { createDbClient } from "./db";
+import {
+  createDbClient,
+  recomputeFirstWhaleFlagsForWallet,
+  syncWalletFirstTradeFromLargeBets
+} from "./db";
 import { PolymarketClient } from "./polymarketClient";
 
 config({ path: resolve(__dirname, "../../../.env"), override: true });
@@ -154,62 +158,13 @@ async function upsertMarketFromGamma(
   });
 }
 
-type WalletFirstInfo = { earliest: Date; confidentlyComplete: boolean };
-
-async function resolveWalletFirstTradeInfo(
-  client: PolymarketClient,
-  env: AppEnv,
-  walletAddress: string,
-  cache: Map<string, WalletFirstInfo | null>
-): Promise<WalletFirstInfo | null> {
-  if (cache.has(walletAddress)) return cache.get(walletAddress) ?? null;
-
-  let offset = 0;
-  let earliest: Date | null = null;
-  let confidentlyComplete = false;
-  for (let page = 0; page < env.INGEST_MAX_BACKFILL_PAGES; page += 1) {
-    let rows: PolymarketTrade[] = [];
-    try {
-      rows = (await client.fetchTradesPage({
-        limit: env.INGEST_BATCH_SIZE,
-        offset
-      })).trades.filter(
-        (t) => (t.proxyWallet ?? t.user ?? "").toLowerCase() === walletAddress
-      );
-    } catch {
-      break;
-    }
-
-    if (rows.length === 0) {
-      confidentlyComplete = true;
-      break;
-    }
-    for (const row of rows) {
-      const ts = toDate(row.timestamp);
-      if (earliest == null || ts.getTime() < earliest.getTime()) {
-        earliest = ts;
-      }
-    }
-    if (rows.length < env.INGEST_BATCH_SIZE) {
-      confidentlyComplete = true;
-      break;
-    }
-    offset += env.INGEST_BATCH_SIZE;
-  }
-
-  const value = earliest == null ? null : { earliest, confidentlyComplete };
-  cache.set(walletAddress, value);
-  return value;
-}
-
 async function insertLargeBet(args: {
   db: ReturnType<typeof createDbClient>;
   client: PolymarketClient;
   env: AppEnv;
   trade: NormalizedTrade;
-  firstTradeCache: Map<string, WalletFirstInfo | null>;
 }): Promise<boolean> {
-  const { db, client, env, trade, firstTradeCache } = args;
+  const { db, client, env, trade } = args;
   if (!trade.walletAddress || !trade.conditionId || trade.notional < env.MIN_NOTIONAL_USD) return false;
 
   const existing = await db.largeBet.findFirst({
@@ -228,27 +183,18 @@ async function insertLargeBet(args: {
     outcome: trade.outcome
   });
 
-  const firstInfo = await resolveWalletFirstTradeInfo(client, env, trade.walletAddress, firstTradeCache);
-  const isFirstBet =
-    firstInfo == null
-      ? null
-      : firstInfo.confidentlyComplete
-        ? firstInfo.earliest.getTime() === trade.tradeTimestamp.getTime()
-        : null;
-
-  await db.walletProfile.upsert({
+  const walletExists = await db.walletProfile.findUnique({
     where: { walletAddress: trade.walletAddress },
-    update: {
-      firstTradeAt:
-        isFirstBet === true
-          ? trade.tradeTimestamp
-          : undefined
-    },
-    create: {
-      walletAddress: trade.walletAddress,
-      firstTradeAt: trade.tradeTimestamp
-    }
+    select: { walletAddress: true }
   });
+  if (!walletExists) {
+    await db.walletProfile.create({
+      data: {
+        walletAddress: trade.walletAddress,
+        firstTradeAt: trade.tradeTimestamp
+      }
+    });
+  }
 
   await db.largeBet.create({
     data: {
@@ -260,12 +206,14 @@ async function insertLargeBet(args: {
       tradeSize: trade.size,
       notional: trade.notional,
       tradeTimestamp: trade.tradeTimestamp,
-      isFirstBet,
       rawTrade: trade.rawTrade,
       sourceTradeId: trade.sourceTradeId,
       transactionHash: trade.transactionHash
     }
   });
+
+  await recomputeFirstWhaleFlagsForWallet(db, trade.walletAddress);
+  await syncWalletFirstTradeFromLargeBets(db, trade.walletAddress);
   return true;
 }
 
@@ -329,7 +277,6 @@ async function backfillMarkets(env: AppEnv): Promise<void> {
 async function backfillLargeBets(env: AppEnv, diagnosticsOnly = false): Promise<void> {
   const db = createDbClient(env);
   const client = new PolymarketClient(env);
-  const firstTradeCache = new Map<string, WalletFirstInfo | null>();
   const statuses = await db.marketBackfillStatus.findMany({
     where: { status: { in: ["pending", "failed"] } },
     orderBy: [{ volume: "desc" }, { updatedAt: "asc" }]
@@ -397,7 +344,7 @@ async function backfillLargeBets(env: AppEnv, diagnosticsOnly = false): Promise<
           }
 
           if (diagnosticsOnly) continue;
-          if (await insertLargeBet({ db, client, env, trade: normalized, firstTradeCache })) {
+          if (await insertLargeBet({ db, client, env, trade: normalized })) {
             savedForMarket += 1;
           }
         }
@@ -455,7 +402,6 @@ async function backfillLargeBets(env: AppEnv, diagnosticsOnly = false): Promise<
 async function runLiveGlobal(env: AppEnv): Promise<void> {
   const db = createDbClient(env);
   const client = new PolymarketClient(env);
-  const firstTradeCache = new Map<string, WalletFirstInfo | null>();
   let offset = 0;
   while (true) {
     try {
@@ -463,7 +409,7 @@ async function runLiveGlobal(env: AppEnv): Promise<void> {
       let saved = 0;
       for (const raw of page.trades) {
         const normalized = normalizeTrade(raw);
-        if (await insertLargeBet({ db, client, env, trade: normalized, firstTradeCache })) {
+        if (await insertLargeBet({ db, client, env, trade: normalized })) {
           saved += 1;
         }
       }

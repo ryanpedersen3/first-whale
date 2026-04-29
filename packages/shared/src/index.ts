@@ -22,7 +22,10 @@ export const envSchema = z.object({
     .default("true")
     .transform((v) => v === "true"),
   PORT: z.coerce.number().int().positive().default(4000),
-  LOG_LEVEL: z.string().default("info")
+  LOG_LEVEL: z.string().default("info"),
+  /** Server-side only (e.g. same `OPENAI_API_KEY` as WeatherBet / OpenAI dashboard). Used by `/api/chat`. */
+  OPENAI_API_KEY: z.string().optional(),
+  OPENAI_CHAT_MODEL: z.string().default("gpt-4o-mini")
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

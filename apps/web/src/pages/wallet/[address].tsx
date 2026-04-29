@@ -144,6 +144,7 @@ export default function WalletPage({ wallet, from, to, totalTrades }: WalletPage
               <thead className="sticky top-0 bg-slate-900/95">
                 <tr className="text-[11px] uppercase tracking-wide text-slate-400">
                   <th className="px-3 py-2">Timestamp (UTC)</th>
+                  <th className="px-3 py-2">First whale bet</th>
                   <th className="px-3 py-2">Market</th>
                   <th className="px-3 py-2">Side/Outcome</th>
                   <th className="px-3 py-2">Size</th>
@@ -156,6 +157,9 @@ export default function WalletPage({ wallet, from, to, totalTrades }: WalletPage
                 {wallet.trades.map((trade: Record<string, any>) => (
                   <tr key={trade.id} className="border-t border-slate-800/80 align-top">
                     <td className="px-3 py-2">{String(trade.timestamp ?? "N/A")}</td>
+                    <td className="px-3 py-2 text-slate-300">
+                      {trade.isFirstBet === true ? "Yes" : trade.isFirstBet === false ? "No" : "Unknown"}
+                    </td>
                     <td className="px-3 py-2">{trade.marketTitle ?? trade.marketSlug ?? "Unknown market"}</td>
                     <td className="px-3 py-2">
                       {trade.side ?? "N/A"} / {trade.outcome ?? "N/A"}

@@ -10,11 +10,13 @@ import { logger } from "./logger";
 import { AlertService } from "./alert-service";
 import { getBackfillProgress, getBackfillState, getIngestion, startIngestion } from "./worker";
 import { simpleRateLimit } from "./rate-limit";
+import { registerChatRoutes } from "./chat";
+import { categorizeMarketTitle, matchesCategory, parseCategory } from "./marketCategory";
 
 const app = express();
 const alertService = new AlertService(prisma);
 
-app.use(express.json());
+app.use(express.json({ limit: "512kb" }));
 app.use(cors());
 app.use(simpleRateLimit);
 app.use(
@@ -22,6 +24,8 @@ app.use(
     logger
   })
 );
+
+registerChatRoutes(app, env);
 
 app.get("/api/health", async (_req, res) => {
   let dbOk = false;
@@ -112,7 +116,8 @@ app.get("/api/wallets/:address", async (req, res) => {
       price,
       notional: bet.notional.toString(),
       timestamp: bet.tradeTimestamp.toISOString(),
-      transactionHash: bet.transactionHash
+      transactionHash: bet.transactionHash,
+      isFirstBet: bet.isFirstBet
     };
   });
   const firstTrade = trades[0] ?? null;
@@ -133,7 +138,6 @@ app.get("/api/trades", async (req, res) => {
   const maxNotional = req.query.maxNotional ? Number(req.query.maxNotional) : undefined;
   const fromDate = req.query.fromDate ? new Date(String(req.query.fromDate)) : undefined;
   const toDate = req.query.toDate ? new Date(String(req.query.toDate)) : undefined;
-  const side = req.query.side ? String(req.query.side).toUpperCase() : undefined;
   const statusRaw = req.query.status ? String(req.query.status).toUpperCase() : undefined;
   const status =
     statusRaw === "ACTIVE" || statusRaw === "RESOLVED" || statusRaw === "ALL" ? statusRaw : undefined;
@@ -141,9 +145,23 @@ app.get("/api/trades", async (req, res) => {
   const sortOrderRaw = req.query.sortOrder ? String(req.query.sortOrder).toLowerCase() : "desc";
   const sortOrder = sortOrderRaw === "asc" ? "asc" : "desc";
 
+  const firstBetRaw = req.query.firstBet ? String(req.query.firstBet).toLowerCase() : "";
+  const category = parseCategory(req.query.category);
+  const firstBetWhere =
+    firstBetRaw === "all"
+      ? {}
+      : firstBetRaw === "yes" || firstBetRaw === "true" || firstBetRaw === "1"
+        ? ({ isFirstBet: true } as const)
+        : firstBetRaw === "no" || firstBetRaw === "false" || firstBetRaw === "0"
+          ? ({ isFirstBet: false } as const)
+          : firstBetRaw === "unset" || firstBetRaw === "unknown" || firstBetRaw === "null"
+            ? ({ isFirstBet: null } as const)
+            : {};
+
   const where = {
     ...(walletAddress ? { walletAddress } : {}),
     ...(conditionId ? { conditionId } : {}),
+    ...firstBetWhere,
     ...(minNotional || maxNotional
       ? {
           notional: {
@@ -174,16 +192,15 @@ app.get("/api/trades", async (req, res) => {
         ? { createdAt: sortOrder }
         : { tradeTimestamp: sortOrder };
 
-  const [rows, total] = await Promise.all([
-    prisma.largeBet.findMany({
+  const baseRows = await prisma.largeBet.findMany({
       where,
       orderBy,
-      skip: (page - 1) * pageSize,
-      take: pageSize,
       include: { market: true }
-    }),
-    prisma.largeBet.count({ where })
-  ]);
+    });
+
+  const categoryRows = baseRows.filter((row) => matchesCategory(row.marketTitle, category));
+  const total = categoryRows.length;
+  const rows = categoryRows.slice((page - 1) * pageSize, page * pageSize);
 
   const data = rows
     .map((row) => {
@@ -199,6 +216,7 @@ app.get("/api/trades", async (req, res) => {
         conditionId: row.conditionId,
         marketTitle: row.marketTitle,
         marketSlug: row.market.marketSlug,
+        category: categorizeMarketTitle(row.marketTitle),
         marketResolved: row.market.resolved,
         winningOutcome: row.market.winningOutcome,
         pnl: row.pnl != null ? row.pnl.toString() : null,
@@ -211,7 +229,8 @@ app.get("/api/trades", async (req, res) => {
           typeof raw.price === "number" || typeof raw.price === "string" ? raw.price : row.tradePrice.toString(),
         notional: row.notional.toString(),
         timestamp: row.tradeTimestamp.toISOString(),
-        transactionHash: row.transactionHash
+        transactionHash: row.transactionHash,
+        isFirstBet: row.isFirstBet
       };
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
@@ -227,16 +246,7 @@ app.get("/api/trades", async (req, res) => {
     | undefined;
 
   if (includeSummary) {
-    const summaryRows = await prisma.largeBet.findMany({
-      where,
-      select: {
-        rawTrade: true,
-        tradeSize: true,
-        tradePrice: true,
-        notional: true,
-        market: { select: { winningOutcome: true } }
-      }
-    });
+    const summaryRows = categoryRows;
 
     let tradeCount = 0;
     let sumPnl = 0;

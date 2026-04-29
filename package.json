@@ -18,7 +18,8 @@
     "test": "turbo run test",
     "typecheck": "turbo run typecheck",
     "db:generate": "pnpm --filter @first-whale/db db:generate",
-    "db:migrate": "dotenv -e .env -- pnpm --filter @first-whale/db exec -- prisma migrate deploy"
+    "db:migrate": "dotenv -e .env -- pnpm --filter @first-whale/db exec -- prisma migrate deploy",
+    "db:backfill-first-bet": "dotenv -e .env -- node packages/db/scripts/backfill-is-first-bet.js"
   },
   "devDependencies": {
     "dotenv-cli": "^7.4.4",

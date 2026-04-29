@@ -22,8 +22,10 @@
     "express": "^4.21.1",
     "express-async-errors": "^3.1.1",
     "ioredis": "^5.4.1",
+    "openai": "^6.35.0",
     "pino": "^9.4.0",
-    "pino-http": "^10.3.0"
+    "pino-http": "^10.3.0",
+    "zod": "^3.23.8"
   },
   "devDependencies": {
     "@types/cors": "^2.8.19",

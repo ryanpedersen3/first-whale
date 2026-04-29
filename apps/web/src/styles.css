@@ -3,12 +3,12 @@
 @tailwind utilities;
 
 body {
-  @apply text-slate-100 antialiased;
+  @apply text-zinc-100 antialiased;
   display: block !important;
   background:
-    radial-gradient(1000px 500px at 10% -10%, rgba(14, 165, 233, 0.22), transparent 60%),
-    radial-gradient(1000px 500px at 90% -20%, rgba(99, 102, 241, 0.2), transparent 60%),
-    linear-gradient(180deg, #020617 0%, #030712 100%);
+    radial-gradient(1200px 560px at 10% -14%, rgba(22, 163, 74, 0.34), transparent 60%),
+    radial-gradient(980px 500px at 88% -20%, rgba(16, 185, 129, 0.2), transparent 64%),
+    linear-gradient(180deg, #06120d 0%, #081912 50%, #0a2017 100%);
 }
 
 a {
@@ -16,7 +16,7 @@ a {
 }
 
 ::selection {
-  background: rgba(56, 189, 248, 0.35);
+  background: rgba(16, 185, 129, 0.4);
 }
 
 .date-input {
